@@ -82,6 +82,9 @@ pre{white-space:pre-wrap;word-break:break-word;font:inherit;margin:0}
 <div class="card"><b>📊 Распределение</b><div id="dist" style="margin-top:8px"></div></div>
 <div class="card"><b>🏁 Прогноз итоговых</b><div class="sub">Округление по среднему по предмету</div><div id="fc" style="margin-top:6px"></div></div>
 <div class="card"><b>🏅 Статус</b><div id="status" style="margin-top:6px"></div></div>
+<div class="card"><b>🔑 ИИ-ключ (бесплатный)</b>
+<div class="sub" style="margin:4px 0 8px">Нужен для сканирования фото и разбора слов. Ключ хранится только на этом телефоне. Получить: <a href="https://aistudio.google.com/app/apikey" target="_blank" rel="noopener" style="color:var(--ac)">aistudio.google.com/app/apikey</a> → «Create API key».</div>
+<input id="keyIn" type="password" placeholder="Вставь ключ AIza…" autocomplete="off"><button id="keySave" style="width:100%;margin-top:8px">Сохранить</button></div>
 <button class="sec" id="resetBtn" style="width:100%">Сбросить все данные</button>
 </section>
 
@@ -191,8 +194,22 @@ $("target").onchange=function(){S.target=Math.min(5,Math.max(2,+this.value||4.5)
 $("resetBtn").onclick=function(){var b=this;if(b.dataset.s){S={subs:[],target:4.5};save();render();b.textContent="Сбросить все данные";delete b.dataset.s}else{b.dataset.s=1;b.textContent="Точно? Нажми ещё раз"}};
 
 /* ---------- Claude features ---------- */
-var sample=null;
-claude.use("sample").then(function(s){sample=s;if(!s){$("scanBtn").classList.add("hide");$("parseBtn").disabled=true;$("scanMsg").textContent="Распознавание и разбор работают, когда страница открыта в Claude."}}).catch(function(){});
+function gkey(){try{return localStorage.getItem("gk")||""}catch(e){return ""}}
+async function gcall(prompt,blob){
+ var k=gkey();if(!k){var e0=new Error("nokey");e0.code="nokey";throw e0}
+ var parts=[{text:prompt}];
+ if(blob){var b64=await new Promise(function(ok){var r=new FileReader();r.onload=function(){ok(r.result.split(",")[1])};r.readAsDataURL(blob)});parts.push({inline_data:{mime_type:"image/jpeg",data:b64}})}
+ var res=await fetch("https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",{method:"POST",headers:{"Content-Type":"application/json","x-goog-api-key":k},body:JSON.stringify({contents:[{parts:parts}]})});
+ var j=await res.json();
+ if(!res.ok){var e=new Error((j.error&&j.error.message)||"err");e.code=res.status;throw e}
+ return ((j.candidates&&j.candidates[0].content.parts)||[]).map(function(p){return p.text||""}).join("")
+}
+function errMsg(e){var m=e&&e.message?" ("+String(e.message).slice(0,160)+")":"";return e&&e.code=="nokey"?"Сначала вставь ИИ-ключ: вкладка «Фишки» → «ИИ-ключ».":(e&&e.code==429)?"Лимит бесплатных запросов, подожди минуту."+m:"Ошибка"+(e&&e.code?" "+e.code:"")+m}
+var sample=async function(p,o){var t=await gcall(p,o&&o.images&&o.images[0]);if(o&&o.onText)o.onText({text:t});return {text:t}};
+sample.limits=async function(){return {images:true}};
+sample.json=async function(p,o){var t=await gcall(p,o&&o.images&&o.images[0]);t=t.replace(/```json|```/g,"").trim();return JSON.parse(t)};
+$("keyIn").value=gkey();
+$("keySave").onclick=function(){try{localStorage.setItem("gk",$("keyIn").value.trim())}catch(e){}this.textContent="Сохранено ✓";var b=this;setTimeout(function(){b.textContent="Сохранить"},1500)};
 
 function shrink(f){return new Promise(function(ok,no){var im=new Image(),u=URL.createObjectURL(f);im.onload=function(){var k=Math.min(1,1400/Math.max(im.width,im.height)),c=document.createElement("canvas");c.width=im.width*k;c.height=im.height*k;c.getContext("2d").drawImage(im,0,0,c.width,c.height);URL.revokeObjectURL(u);c.toBlob(function(b){b?ok(b):no()},"image/jpeg",.85)};im.onerror=no;im.src=u})}
 
@@ -211,7 +228,7 @@ $("file").onchange=async function(){
       var nm=String(x.subject).slice(0,40),ex=S.subs.find(function(s){return s.name.toLowerCase()==nm.toLowerCase()});
       if(ex){ex.g=ex.g.concat(gs)}else{S.subs.push({name:nm,g:gs})}n+=gs.length});
     save();render();m.textContent=n?("Добавлено оценок: "+n+". "+(shown?"На фото средний "+shown+", у меня вышло "+f2(mean(added))+(shown==f2(mean(added))?" ✅ совпало":", проверь оценки"):"Проверь, всё ли верно.")):"Оценки на фото не найдены. Попробуй снять ближе и ровнее.";
-  }catch(e){m.textContent=(e&&e.code=="not_granted")?"Нужно разрешение на распознавание.":"Не получилось прочитать фото. Попробуй ещё раз."}
+  }catch(e){m.textContent=errMsg(e)}
 };
 
 var P={
@@ -228,7 +245,7 @@ $("parseBtn").onclick=async function(){
   try{
     var r=await sample("Ты учитель русского языка. Разбери по школьной программе: «"+w+"».\n\nЗадание:\n"+task+"\n\nПравила оформления: обычный текст без markdown, без звёздочек и решёток; заголовки разделов строчными буквами с двоеточием; кратко и по делу; если слово неоднозначно (омонимы), укажи варианты.",{cache:false,onText:function(t){out.textContent=t.text}});
     out.textContent=r.text;
-  }catch(e){out.textContent=(e&&e.partial)||"Не удалось сделать разбор. Попробуй ещё раз."}
+  }catch(e){out.textContent=errMsg(e)}
   b.disabled=false;
 };
 $("word").addEventListener("keydown",function(e){if(e.key=="Enter")$("parseBtn").click()});
